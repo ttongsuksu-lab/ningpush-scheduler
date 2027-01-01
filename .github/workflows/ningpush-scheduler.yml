@@ -1,0 +1,54 @@
+name: NingPush Scheduler
+
+on:
+  schedule:
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ningpush-test-scheduler
+  cancel-in-progress: false
+
+jobs:
+  run-scheduler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Call NingChat test scheduler
+        env:
+          NINGCHAT_AUTONOMOUS_TOKEN: ${{ secrets.NINGCHAT_AUTONOMOUS_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -z "${NINGCHAT_AUTONOMOUS_TOKEN}" ]]; then
+            echo "Missing repository secret: NINGCHAT_AUTONOMOUS_TOKEN"
+            exit 1
+          fi
+
+          url="https://ningchat-push-test.onrender.com/api/internal/autonomous/run"
+          for attempt in 1 2 3 4; do
+            status="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" \
+              --max-time 150 --request POST \
+              --header "Authorization: Bearer ${NINGCHAT_AUTONOMOUS_TOKEN}" \
+              "${url}" 2>/dev/null)" || status="000"
+
+            if [[ "${status}" =~ ^2[0-9][0-9]$ ]]; then
+              echo "Test scheduler accepted the request (HTTP ${status})."
+              exit 0
+            fi
+
+            case "${status}" in
+              000|408|425|429|500|502|503|504)
+                if [[ "${attempt}" -lt 4 ]]; then
+                  echo "Temporary failure (HTTP ${status}); retrying."
+                  sleep 20
+                fi
+                ;;
+              *)
+                echo "Scheduler request failed (HTTP ${status}); not retrying."
+                exit 1
+                ;;
+            esac
+          done
+
+          echo "Scheduler request failed after four attempts."
+          exit 1
